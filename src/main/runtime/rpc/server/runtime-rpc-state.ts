@@ -6,7 +6,10 @@ import {
 import type { RuntimeTransportMetadata } from '../../../../shared/remote-runtime/bootstrap/runtime-bootstrap'
 import type { OrcaRuntimeService } from '../../orca-runtime'
 import { RpcDispatcher } from '../dispatcher'
-import { ALL_RPC_METHODS } from '../methods/rpc-method-registry'
+import {
+  DEFAULT_LAZY_RPC_METHOD_GROUPS,
+  EAGER_RPC_METHODS
+} from '../methods/eager-rpc-method-registry'
 import type { RpcTransport } from '../transport'
 import type { WebSocket } from 'ws'
 import type { DeviceRegistry } from './pairing/device-registry'
@@ -37,6 +40,7 @@ import {
   RUNTIME_METADATA_OWNERSHIP_POLL_MS
 } from './runtime-metadata-ownership-watch'
 import {
+  AGENT_WAIT_LONG_POLL_CAP,
   ASK_LONG_POLL_SHARE,
   BROWSER_HOST_LONG_POLL_SHARE,
   KEEPALIVE_INTERVAL_MS,
@@ -82,6 +86,7 @@ export class RuntimeRpcState {
   protected readonly authToken = randomBytes(24).toString('hex')
   protected readonly keepaliveIntervalMs: number
   protected readonly longPollCap: number
+  protected readonly agentWaitLongPollCap: number
   protected readonly metadataOwnershipPollMs: number
   protected readonly askLongPollCap: number
   protected readonly browserHostLongPollCap: number
@@ -129,6 +134,7 @@ export class RuntimeRpcState {
   >()
   // Count long-running dispatches separately from socket maxConnections (design §§3.1, 7).
   protected activeLongPolls = 0
+  protected activeAgentWaitLongPolls = 0
   // Why: subset of activeLongPolls held by orchestration.ask, fenced by askLongPollCap.
   protected activeAskLongPolls = 0
   protected activeBrowserHostLongPolls = 0
@@ -158,13 +164,16 @@ export class RuntimeRpcState {
     methods
   }: OrcaRuntimeRpcServerOptions) {
     this.runtime = runtime
-    this.dispatcher = new RpcDispatcher({ runtime, methods: methods ?? ALL_RPC_METHODS })
+    const registeredMethods = methods ?? EAGER_RPC_METHODS
+    const lazyGroups = methods ? [] : DEFAULT_LAZY_RPC_METHOD_GROUPS
+    this.dispatcher = new RpcDispatcher({ runtime, methods: registeredMethods, lazyGroups })
     // By declaration, so every subscription, current or future, is classified the same way.
-    this.streamingMethods = new Set(
-      eraseRpcMethods(methods ?? ALL_RPC_METHODS)
+    this.streamingMethods = new Set([
+      ...eraseRpcMethods(registeredMethods)
         .filter(isStreamingMethod)
-        .map((method) => method.name)
-    )
+        .map((method) => method.name),
+      ...lazyGroups.flatMap((group) => group.streamingNames ?? [])
+    ])
     this.userDataPath = userDataPath
     this.credentialVault = credentialVaultDirectory
       ? configureServerCredentialVault(credentialVaultDirectory)
@@ -181,6 +190,7 @@ export class RuntimeRpcState {
     this.webClientRoot = webClientRoot
     this.keepaliveIntervalMs = keepaliveIntervalMs
     this.longPollCap = longPollCap
+    this.agentWaitLongPollCap = AGENT_WAIT_LONG_POLL_CAP
     this.metadataOwnershipPollMs = metadataOwnershipPollMs
     // Derive reservation from any caller-selected cap; do not make it independently configurable.
     this.askLongPollCap = Math.max(1, Math.floor(longPollCap * ASK_LONG_POLL_SHARE))

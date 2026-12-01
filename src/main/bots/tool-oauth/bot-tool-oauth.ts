@@ -5,8 +5,10 @@
 // the sign-in, token and revocation modules share.
 import type { BotToolSignInFailure } from '../../../shared/bot-tool-sign-in'
 import { z } from 'zod'
+import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
 import type { AuthorizationServerMetadata } from '@modelcontextprotocol/sdk/shared/auth.js'
-import { botToolCredentialWriteTransaction, type BotToolOAuthRecord } from '../bot-tool-credentials'
+import type { BotToolOAuthRecord } from '../bot-tool-credentials'
+import { botToolCredentialWriteTransaction } from '../bot-tool-credential-snapshot'
 import type { BotToolDiscoveryOptions } from './bot-tool-oauth-discovery'
 import { secureOAuthFetch, type OAuthFetch } from './secure-oauth-fetch'
 import type { AddressLookup } from './oauth-endpoint-address'
@@ -55,11 +57,13 @@ export const discoveryOptions = (signal?: AbortSignal): BotToolDiscoveryOptions 
   ...(deps.fetch ? { fetch: deps.fetch } : {})
 })
 
-const MetadataExtras = z.looseObject({
-  revocation_endpoint: z.string().optional().catch(undefined),
-  revocation_endpoint_auth_methods_supported: z.array(z.string()).optional().catch(undefined),
-  authorization_response_iss_parameter_supported: z.boolean().optional().catch(undefined)
-})
+const MetadataExtras = lazyZodSchema(() =>
+  z.looseObject({
+    revocation_endpoint: z.string().optional().catch(undefined),
+    revocation_endpoint_auth_methods_supported: z.array(z.string()).optional().catch(undefined),
+    authorization_response_iss_parameter_supported: z.boolean().optional().catch(undefined)
+  })
+)
 
 /** Fields only the OAuth (not OIDC) metadata shape declares, read from either. */
 export const extra = (metadata: AuthorizationServerMetadata) => MetadataExtras.parse(metadata)
@@ -67,7 +71,7 @@ export const extra = (metadata: AuthorizationServerMetadata) => MetadataExtras.p
 /** Issuer identifiers compare as exact strings (RFC 8414 §3.3, RFC 9207 §2.4): no normalizing. */
 export const sameIssuer = (left: string, right: string): boolean => left === right
 
-export function inTransaction<T>(key: BotToolOAuthKey, work: () => Promise<T>): Promise<T> {
+export function inTransaction<T>(key: BotToolOAuthKey, work: () => T | Promise<T>): Promise<T> {
   return botToolCredentialWriteTransaction(key.folder, work)
 }
 

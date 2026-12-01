@@ -74,7 +74,7 @@ describe('botToolProblems on Codex', () => {
       { name: 'notion', url: notion, transport: 'http', credential: id },
       new Map([[id, { url: notion, signIn: true as const }]])
     )
-    await commitBotToolOAuth(folder, id, (current) => ({
+    commitBotToolOAuth(folder, id, (current) => ({
       url: notion,
       grant: current!.grant + 1,
       record: { resource: notion, tokens: { access_token: 'access', token_type: 'bearer' } }

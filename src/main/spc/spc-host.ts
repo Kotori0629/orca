@@ -83,7 +83,9 @@ export function installSpcHost(deps: {
         }
         const credential = { host: 'local', folder, credentialId, signal } as const
         const send = async (rejected?: string) => {
-          const answer = await botToolRelay.credential({ ...credential, rejected })
+          const answer = await botToolRelay
+            .source({ ...credential, rejected })
+            .catch(() => ({ kind: 'unavailable' as const }))
           if (answer.kind !== 'ready' || answer.url !== url.href || deps.account() !== account) {
             throw new Error('The SPC verification credential is unavailable.')
           }

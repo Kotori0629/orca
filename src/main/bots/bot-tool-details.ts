@@ -8,6 +8,7 @@ import {
   type BotToolServer
 } from '../../shared/bot-tools'
 import { readBotToolsSnapshot, type BotToolsSnapshot } from './bot-tools-file'
+import { botToolCredentialsReader, type BotToolCredentialsReader } from './bot-tool-credentials'
 import { isBotVaultSource } from './bot-tool-vault-source'
 
 export async function readBotToolDetails(folder: string, name: string): Promise<BotToolDetails> {
@@ -19,16 +20,22 @@ export async function readBotToolDetails(folder: string, name: string): Promise<
   return botToolDetailsOf(saved, server, version)
 }
 
+type SavedCredentials = Pick<BotToolCredentialsReader, 'credential' | 'oauth'>
+
+/** A folder's credential store, read now, or one already read (`BotToolsSnapshot['saved']`). */
+const savedIn = (saved: string | SavedCredentials): SavedCredentials =>
+  typeof saved === 'string' ? botToolCredentialsReader(saved) : saved
+
 /** `server` for the editor, its saved values masked; `credentials` is its folder's store. */
 export function botToolDetailsOf(
-  credentials: BotToolsSnapshot['saved'],
+  credentials: string | BotToolsSnapshot['saved'],
   server: BotToolServer,
   version: string
 ): BotToolDetails {
   const masked = (values: Record<string, string> | undefined) =>
     Object.keys(values ?? {}).map((key) => ({ key, configured: true }))
   const credential =
-    'url' in server && server.credential ? credentials.credential(server.credential) : null
+    'url' in server && server.credential ? savedIn(credentials).credential(server.credential) : null
   return {
     version,
     server:
@@ -104,4 +111,22 @@ export function resolveBotToolInput(
         ...(signIn ? { credential: signIn } : {})
       }
     : { name: draft.name, command: draft.command, args: draft.args, env: secrets }
+}
+
+/** A stored tool as an edit starts from, keeping the credential id only for Orca's own sign-in. */
+export function withSavedBotToolHeaders(
+  store: string | SavedCredentials,
+  server: BotToolServer
+): BotToolServer {
+  const credentials = savedIn(store)
+  if (!('url' in server) || !server.credential || credentials.oauth(server.credential)) {
+    return server
+  }
+  const { credential, ...rest } = server
+  const saved = credentials.credential(credential)
+  if (saved?.source) {
+    // Its headers come from a source Orca fills per call; a generic edit would drop them.
+    throw new BotFailureError('toolSourceManaged')
+  }
+  return saved ? { ...rest, url: saved.url, headers: saved.headers } : rest
 }

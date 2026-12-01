@@ -1,13 +1,9 @@
 // Composio's events on the desktop that hosts webhooks: the events hook's router, the Reconnect card
 // for an expired sign-in, and the upkeep pass.
-import { composioUserOfBot } from '../../../../shared/composio/composio-apps'
-import { composioAppName } from '../../../../shared/composio/composio-curated-apps'
-import { composioUserOfAccount } from '../../../composio/composio-api-events'
 import { composioCallRouter, ComposioUpkeep } from '../../../composio/composio-upkeep'
 import type { WebhookHostService } from '../../../webhooks/webhook-host-service'
 import type { WebhookCallRouter } from '../../../webhooks/webhook-call-outcomes'
 import type { OrcaRuntimeService } from '../../orca-runtime'
-import { instanceOf } from './bots-composio'
 
 export function installComposioUpkeep(
   runtime: OrcaRuntimeService,
@@ -20,6 +16,7 @@ export function installComposioUpkeep(
   })
   webhooks.setCallRouter(async (...args) => (await route?.(...args)) ?? composioRoute(...args))
   const upkeep = new ComposioUpkeep(async () => {
+    const { instanceOf } = await import('./bots-composio')
     const { bots, events } = instanceOf(runtime)
     await bots.drainCleanup()
     await events.reconcile(runtime.bots.list().map((bot) => bot.id))
@@ -39,6 +36,13 @@ async function postReconnectCard(
   if (noticed.has(accountId)) {
     return
   }
+  const [{ instanceOf }, { composioUserOfAccount }, { composioUserOfBot }, { composioAppName }] =
+    await Promise.all([
+      import('./bots-composio'),
+      import('../../../composio/composio-api-events'),
+      import('../../../../shared/composio/composio-apps'),
+      import('../../../../shared/composio/composio-curated-apps')
+    ])
   const { bots, setup } = instanceOf(runtime)
   const user = await bots.withKey((api) => composioUserOfAccount(api, accountId))
   const bot = runtime.bots.list().find((entry) => composioUserOfBot(entry.id) === user)

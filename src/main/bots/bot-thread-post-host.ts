@@ -4,7 +4,8 @@ import { writeStructuredAgentSessionOrcaNote } from '../native-chat/agent-sessio
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import { structuredSessionMailCustody } from '../runtime/orchestration/mailbox/routing/structured-session-mail-target'
 import { sendAgentTurn } from '../runtime/orchestration/turn-delivery/send-agent-turn'
-import { botMessageBody, requireStructuredHost, startBotSession } from './bot-chat-session'
+import { requireStructuredHost, startBotSession } from './bot-chat-session'
+import { botMessageBody } from './bot-run-message-body'
 import { BotThreadPosts, type BotThreadPost } from './bot-thread-posts'
 
 const services = new WeakMap<

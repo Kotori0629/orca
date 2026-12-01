@@ -5,6 +5,7 @@ import type {
   BotToolVaultEdit
 } from '../../shared/secure-storage/credential-vault'
 import { newBotToolCredentialId, type BotToolCredential } from './bot-tool-credentials'
+import { refuseUnsealedSecrets } from './bot-tool-credential-envelope'
 import { changeBotToolServers, type BotToolNewCredential } from './bot-tools-file'
 import { addBotTool, type BotToolsHome } from './bot-tools-host'
 import { botVaultHeader, botVaultSource, isBotVaultSource } from './bot-tool-vault-source'
@@ -17,6 +18,8 @@ async function vaultCredential(
   if (new URL(url).protocol !== 'https:') {
     throw new Error('A vault credential requires an HTTPS tool.')
   }
+  // The vault link is sealed like saved header values, so it needs the keyring too.
+  refuseUnsealedSecrets(true)
   const result = await server.vault.readValue(id, 'secret')
   if (!result.ok || !botVaultHeader(scheme, result.value)) {
     throw new Error('The vault entry is no longer usable as an HTTP header.')

@@ -13,11 +13,18 @@ import type { ReleaseBuild, ReleaseChannel } from '../../shared/updater/release-
 import type { ReleaseBuildListOptions } from './releases/updater-release-build-cache'
 import { UpdaterSetup, type UpdaterSetupOptions } from './lifecycle/updater-setup'
 import type { UpdateInstallMode } from './lifecycle/updater-state'
-import type { GlobalSettings } from '../../shared/settings/global-settings-types'
 import { setDesktopReportUpdateStatus } from '../orca-profiles/cloud-auth/desktop-client-report'
+import { registerUpdaterService } from './updater-service-slot'
 
 const updater = new UpdaterSetup()
 setDesktopReportUpdateStatus(() => updater.getUpdateStatus())
+registerUpdaterService({
+  getUpdateStatus: () => updater.getUpdateStatus(),
+  isQuittingForUpdate: () => updater.isQuittingForUpdate(),
+  isNativeUpdateInstallUnderWay: () => updater.isNativeUpdateInstallUnderWay(),
+  applyTeamPolicyBeforeQuit: () => updater.applyTeamPolicyBeforeQuit(),
+  applyAutomaticUpdatesSetting: () => updater.applyAutomaticUpdatesSetting()
+})
 
 export function resolveUpdateInstallMode(isServeMode: boolean): UpdateInstallMode {
   return updater.resolveUpdateInstallMode(isServeMode)
@@ -58,13 +65,8 @@ export function checkForUpdatesFromMenu(options?: UpdateCheckOptions): void {
   updater.checkForUpdatesFromMenu(options)
 }
 
-export function applyUpdaterSettings(updates: Readonly<Partial<GlobalSettings>>): void {
-  if (updates.automaticUpdates === true) {
-    updater.applyAutomaticUpdatesSetting()
-  }
-  if (updates.automaticUpdateChecks !== undefined) {
-    updater.applyAutomaticUpdateChecksSetting()
-  }
+export function applyAutomaticUpdatesSetting(): void {
+  updater.applyAutomaticUpdatesSetting()
 }
 
 export function downloadUpdate(): void {
@@ -72,7 +74,7 @@ export function downloadUpdate(): void {
 }
 
 export function quitAndInstall(): void {
-  updater.quitAndInstall()
+  updater.quitAndInstall('manual')
 }
 
 export function snoozeRequiredUpdate(): Promise<void> {

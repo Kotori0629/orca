@@ -7,6 +7,7 @@ import { _resetSecretStoreForTests } from '../../../shared/secure-storage/secret
 import { changeBotToolCredentials, useBotToolCredentialsRoot } from '../bot-tool-credentials'
 import { botToolCredentialSource } from '../tool-oauth/bot-tool-credential-source'
 import { BotToolRelay, MCP_HOST_LIST_RELAY_OWNER } from './bot-tool-relay'
+import { RelayGrants } from './bot-tool-relay-grants'
 import {
   call,
   closeUpstreams,
@@ -20,16 +21,16 @@ const SECRET = 'sk-live-secret-value'
 const dirs: string[] = []
 let relay: BotToolRelay
 
-async function toolsFolder(url: string, id: string, secret = SECRET): Promise<string> {
+function toolsFolder(url: string, id: string, secret = SECRET): string {
   const folder = mkdtempSync(join(tmpdir(), 'relay-bot-'))
   dirs.push(folder)
-  await changeBotToolCredentials(folder, new Map([[id, { url, headers: { 'X-Api-Key': secret } }]]))
+  changeBotToolCredentials(folder, new Map([[id, { url, headers: { 'X-Api-Key': secret } }]]))
   writeToolsFile(folder, { [id]: url })
   return folder
 }
 
 async function botWith(url: string, botId = 'scout', id = 'cred-notion', secret = SECRET) {
-  const folder = await toolsFolder(url, id, secret)
+  const folder = toolsFolder(url, id, secret)
   const { origin, token } = await relay.grant(botId, { bot: folder })
   return { folder, token, address: `${origin}/bot-tools/${id}/mcp` }
 }
@@ -90,6 +91,43 @@ describe("Orca's tool relay", () => {
     expect(tool.seen[0]?.headers.authorization).toBeUndefined()
     expect(tool.seen[0]?.headers.cookie).toBeUndefined()
     expect(tool.seen[0]?.body).toContain('tools/call')
+  })
+
+  it('leaves browser fetch metadata behind, which Node’s fetch sends and Electron’s turns into CORS', async () => {
+    const sent: Headers[] = []
+    relay.close()
+    relay = new BotToolRelay((url, init) => {
+      sent.push(new Headers(init.headers))
+      return fetch(url, init)
+    })
+    const tool = await upstream((_seen, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end('{"jsonrpc":"2.0","id":1,"result":{}}')
+    })
+    const bot = await botWith(tool.url)
+    const answer = await call(bot.address, {
+      headers: {
+        ...json,
+        authorization: `Bearer ${bot.token}`,
+        'mcp-session-id': 's1',
+        'mcp-protocol-version': '2025-06-18',
+        'accept-language': '*',
+        'user-agent': 'node',
+        'sec-fetch-mode': 'cors',
+        'sec-fetch-site': 'cross-site',
+        'sec-fetch-dest': 'empty'
+      },
+      body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+    })
+    expect(answer.status).toBe(200)
+    expect(Object.fromEntries(sent[0] ?? [])).toEqual({
+      ...json,
+      'mcp-session-id': 's1',
+      'mcp-protocol-version': '2025-06-18',
+      'accept-language': '*',
+      'user-agent': 'node',
+      'x-api-key': SECRET
+    })
   })
 
   it('refuses a call without the token, with another bot’s token, or from a browser page', async () => {
@@ -217,7 +255,7 @@ describe("Orca's tool relay", () => {
   it('stops a deleted bot’s token', async () => {
     const tool = await upstream((_seen, res) => res.end('{}'))
     const bot = await botWith(tool.url)
-    relay.revoke('scout')
+    await relay.revoke('scout')
     const answer = await call(bot.address, {
       headers: { ...json, authorization: `Bearer ${bot.token}` },
       body: '{}'
@@ -225,10 +263,24 @@ describe("Orca's tool relay", () => {
     expect(answer.status).toBe(401)
   })
 
-  it('lets a token reach only the folders its grant names, and the host’s names no bot', async () => {
+  it('lets a token reach only the folders its grant names and revokes bot host access immediately', async () => {
+    let upstreamClosed = false
+    const stream = await upstream((_seen, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.write('data: open\n\n')
+      res.on('close', () => (upstreamClosed = true))
+    })
     const tool = await upstream((_seen, res) => res.end('{}'))
-    const hostFolder = await toolsFolder(tool.url, 'cred-host-1')
-    const botFolder = await toolsFolder(tool.url, 'cred-bot-1')
+    const hostFolder = toolsFolder(tool.url, 'cred-host-1')
+    changeBotToolCredentials(
+      hostFolder,
+      new Map([
+        ['cred-host-1', { url: tool.url, headers: { 'X-Api-Key': SECRET } }],
+        ['cred-stream-1', { url: stream.url, headers: { 'X-Api-Key': SECRET } }]
+      ])
+    )
+    writeToolsFile(hostFolder, { 'cred-host-1': tool.url, 'cred-stream-1': stream.url })
+    const botFolder = toolsFolder(tool.url, 'cred-bot-1')
     const host = await relay.grant(MCP_HOST_LIST_RELAY_OWNER, { host: hostFolder })
     const alone = await relay.grant('scout', { bot: botFolder })
     const reach = (token: string, path: string) =>
@@ -247,6 +299,29 @@ describe("Orca's tool relay", () => {
     expect(await reach(both.token, '/mcp-servers/cred-host-1/mcp')).toBe(200)
     expect(await reach(both.token, '/bot-tools/cred-bot-1/mcp')).toBe(200)
     expect(relay.botOf(both.token)).toBe('scout')
+
+    // Revoking host MCP access cuts in-flight host streams and drops host reach, keeping bot tools.
+    const openReq = request(`${host.origin}/mcp-servers/cred-stream-1/mcp`, {
+      method: 'GET',
+      headers: { accept: 'text/event-stream', authorization: `Bearer ${both.token}` }
+    })
+    openReq.on('error', () => {})
+    openReq.end()
+    await new Promise<void>((resolve) => {
+      openReq.on('response', (res) => {
+        res.once('data', () => resolve())
+      })
+    })
+    await relay.revokeHostMcp('scout', botFolder)
+    await vi.waitFor(() => expect(upstreamClosed).toBe(true))
+    expect(relay.kept.of(both.token)?.folders.host).toBeUndefined()
+    expect(await reach(both.token, '/mcp-servers/cred-host-1/mcp')).toBe(404)
+    expect(await reach(both.token, '/bot-tools/cred-bot-1/mcp')).toBe(200)
+
+    // Unverified daemon-cached bot grants drop `host` on adopt while preserving `bot`.
+    const grants = new RelayGrants()
+    grants.adopt('scout', 'cached-tok', { bot: botFolder, host: hostFolder })
+    expect(grants.of('cached-tok')?.folders).toEqual({ bot: botFolder })
   })
 
   it('never follows a redirect with saved values, and passes a refusal on as 403', async () => {
@@ -316,7 +391,7 @@ describe("Orca's tool relay", () => {
     const bot = await botWith(tool.url)
     const headers = { ...json, authorization: `Bearer ${bot.token}` }
     await call(bot.address, { headers, body: '{}' })
-    await changeBotToolCredentials(
+    changeBotToolCredentials(
       bot.folder,
       new Map([['cred-notion', { url: tool.url, headers: { 'x-api-key': 'rotated' } }]])
     )
@@ -350,7 +425,7 @@ describe('a tool whose headers come from a source', () => {
     )
     const folder = mkdtempSync(join(tmpdir(), 'relay-bot-'))
     dirs.push(folder)
-    await changeBotToolCredentials(
+    changeBotToolCredentials(
       folder,
       new Map([['cred-hub-1', { url: tool.url, headers: {}, source: 'hub' }]])
     )

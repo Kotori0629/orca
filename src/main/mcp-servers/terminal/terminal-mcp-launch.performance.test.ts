@@ -32,7 +32,6 @@ const tempDir = (prefix: string): string => {
 const relay = { grant: async () => ({ origin: 'http://127.0.0.1:4100', token: 'relay-token' }) }
 
 beforeEach(() => {
-  process.env.ORCA_MCP_SERVERS = '1'
   const userData = tempDir('mcp-terminal-user-data-')
   useBotToolCredentialsRoot(tempDir('mcp-terminal-credentials-'))
   setAppEnvironment({
@@ -48,7 +47,6 @@ beforeEach(() => {
 })
 afterEach(() => {
   useBotToolCredentialsRoot(null)
-  delete process.env.ORCA_MCP_SERVERS
   for (const dir of dirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true })
   }

@@ -1,11 +1,8 @@
 // What the relay asks for each call: the real address and headers for one bot credential, from saved
 // headers, a source Orca fills (a hub's key), or Orca's own sign-in, which it refreshes here.
 import { createHash } from 'node:crypto'
-import {
-  botToolCredentialsTransaction,
-  readBotToolCredentialSnapshot,
-  type BotToolCredential
-} from '../bot-tool-credentials'
+import { botToolCredentialsTransaction, type BotToolCredential } from '../bot-tool-credentials'
+import { readBotToolCredentialSnapshot } from '../bot-tool-credential-snapshot'
 import { botToolUrlOf } from '../bot-tools-path'
 import { isBotVaultSource, resolveBotVaultHeader } from '../bot-tool-vault-source'
 import type { BotToolOAuthKey } from './bot-tool-oauth'
@@ -46,7 +43,11 @@ export type BotToolCredentialAnswer =
   | { kind: 'sign-in-needed' }
   /** Its key isn't set up here, or the app's token server didn't answer: try again later. */
   | { kind: 'unavailable' }
-  /** The bot has no such credential. */
+  /** Its tools file names it and an entry is stored, but it doesn't open on this computer. */
+  | { kind: 'unreadable' }
+  /** Its tools file names it, but nothing is stored under its id on this computer. */
+  | { kind: 'lost' }
+  /** The tools file has no such credential. */
   | { kind: 'missing' }
 
 export type BotToolCredentialSource = (
@@ -102,6 +103,13 @@ export function botToolCredentialSource(
       }
     }
     const credential = credentials.credential(request.credentialId)
+    if (!credential && toolUrl !== null && credentials.unreadable(request.credentialId)) {
+      // A reset keychain or a copied home folder: its row asks to sign in or enter the key again.
+      return { kind: 'unreadable' }
+    }
+    if (!credential && toolUrl !== null && !credentials.has(request.credentialId)) {
+      return { kind: 'lost' }
+    }
     if (!credential || credential.url !== toolUrl) {
       return { kind: 'missing' }
     }

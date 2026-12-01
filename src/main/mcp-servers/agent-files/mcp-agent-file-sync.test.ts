@@ -53,19 +53,11 @@ const CURSOR_BEFORE = `{
 }`
 const GROK_BEFORE = 'model = "grok-4"\r\n\r\n[mcp_servers.github]\r\ncommand = "gh-mcp"'
 
-let previousSwitch: string | undefined
 beforeEach(() => {
-  previousSwitch = process.env.ORCA_MCP_SERVERS
-  process.env.ORCA_MCP_SERVERS = '1'
   useBotToolCredentialsRoot(tempDir('mcp-agent-files-credentials-'))
 })
 afterEach(() => {
   useBotToolCredentialsRoot(null)
-  if (previousSwitch === undefined) {
-    delete process.env.ORCA_MCP_SERVERS
-  } else {
-    process.env.ORCA_MCP_SERVERS = previousSwitch
-  }
   for (const dir of dirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -254,15 +246,19 @@ describe("Orca's servers in Grok's, Cursor's and Droid's own MCP files", () => {
     expect(read(paths.droid)).toBe(save)
     expect(readdirSync(dirname(paths.droid))).toEqual(['mcp.json'])
   })
-
-  it('writes nothing while the MCP servers switch is off', async () => {
+  it('cleans up orphaned JSON entries identifiable as this Orca even without a ledger record', async () => {
     const { homeDir, folder, paths } = await setUp()
+    const app = instance(folder, homeDir, join(homeDir, 'one', 'orca'))
     await setMcpAgentFileAllowed('cursor', true, folder)
-    await setMcpAgentFileAllowed('droid', true, folder)
-    delete process.env.ORCA_MCP_SERVERS
-    await syncMcpAgentFiles(instance(folder, homeDir, join(homeDir, 'orca')))
-    expect(read(paths.cursor)).toBe(CURSOR_BEFORE)
-    expect(read(paths.grok)).toBe(GROK_BEFORE)
-    expect(existsSync(paths.droid)).toBe(false)
+    await syncMcpAgentFiles(app)
+    expect(serverKeys(parse(read(paths.cursor)), 'postgres')).toHaveLength(1)
+
+    // Simulate a crash between file publish and ledger write, then withdrawing consent.
+    rmSync(join(folder, '.orca', 'agent-files-ledger.json'), { force: true })
+    await setMcpAgentFileAllowed('cursor', false, folder)
+    await syncMcpAgentFiles(app)
+
+    expect(serverKeys(parse(read(paths.cursor)), 'postgres')).toEqual([])
+    expect(parse(read(paths.cursor)).mcpServers.context7).toBeDefined()
   })
 })

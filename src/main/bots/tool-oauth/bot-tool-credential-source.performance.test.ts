@@ -54,7 +54,7 @@ async function botWithTools(count: number): Promise<string> {
     }))
   )
   const url = 'https://app.example.com/mcp'
-  await commitBotToolOAuth(folder, 'signed-in', () => ({
+  commitBotToolOAuth(folder, 'signed-in', () => ({
     url,
     grant: 1,
     record: { resource: url, tokens: { access_token: 'token', token_type: 'Bearer' } }
@@ -95,7 +95,7 @@ it('opens only the committed sign-in when a refresh saves its tokens', async () 
   const opensPerCommit = async (count: number) => {
     const folder = await botWithTools(count)
     opened = 0
-    await commitBotToolOAuth(folder, 'signed-in', (current) => ({
+    commitBotToolOAuth(folder, 'signed-in', (current) => ({
       url: current!.url,
       grant: current!.grant,
       record: { ...current!.record, tokens: { access_token: 'next', token_type: 'Bearer' } }
